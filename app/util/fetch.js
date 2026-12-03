@@ -6,7 +6,7 @@ const fetch = (...args) => nodeFetch(...args)
       return res;
     }
 
-    return Promise.reject(res);
+    throw res;
   });
 
 module.exports = fetch;
