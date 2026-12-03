@@ -64,7 +64,11 @@ describe('authCheckerUserOnlyFilter', () => {
       userRequestAuthorizer.authorise.returns(Promise.reject(ERROR));
 
       filter(req, res, error => {
-        expect(error).to.equal(error);
+        expect(error).to.deep.equal({
+          error: 'Internal Server Error',
+          status: 500,
+          message: undefined,
+        });
         done();
       });
     });
