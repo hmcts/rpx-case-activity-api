@@ -73,7 +73,10 @@ describe('server bootstrap', () => {
 
   it('should rethrow unexpected errors', () => {
     const onError = fakeServer._handlers.error;
-    expect(() => onError({ syscall: 'listen', code: 'PANIC_STATIONS' })).to.throw();
+    const unexpectedError = new Error('Unexpected server error');
+    unexpectedError.syscall = 'listen';
+    unexpectedError.code = 'PANIC_STATIONS';
+    expect(() => onError(unexpectedError)).to.throw('Unexpected server error');
   });
 
   it('should support named pipe ports and string bind', () => {
