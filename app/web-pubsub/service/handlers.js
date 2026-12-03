@@ -1,5 +1,6 @@
 const { Logger } = require('@hmcts/nodejs-logging');
 const { randomUUID } = require('node:crypto');
+const { hostname } = require('node:os');
 const keys = require('../redis/keys');
 
 const logger = Logger.getLogger('web-pubsub-service-handlers');
@@ -7,6 +8,7 @@ const userForLog = (user) => (user ? { uid: user.uid, name: user.name } : null);
 const NOTIFICATION_DEBOUNCE_MS = 200;
 
 function createHandlers(activityService, serviceClient) {
+  const podIdentity = hostname();
   const refreshTimers = new Map();
   const pendingNotifications = new Map();
   const refreshIntervalMs = Math.max(Math.floor(activityService.ttl.activity * 500), 1000);
@@ -70,7 +72,10 @@ function createHandlers(activityService, serviceClient) {
   }
 
   async function sendNotification(caseId, options) {
-    if (!await claimNotification(caseId, options.notificationId)) {
+    const correlation = `caseId=${caseId} notificationId=${options.notificationId || '<none>'} pod=${podIdentity}`;
+    const claimed = await claimNotification(caseId, options.notificationId);
+    logger.warn(`Web PubSub notification claim ${correlation} claimed=${claimed}`);
+    if (!claimed) {
       return;
     }
     const activity = await activityService.getActivityForCases([caseId]);
@@ -80,6 +85,7 @@ function createHandlers(activityService, serviceClient) {
       { event: 'activity', data: activity },
       excludedConnectionId ? { excludedConnections: [excludedConnectionId] } : {}
     );
+    logger.warn(`Web PubSub notification broadcast completed ${correlation}`);
   }
 
   function notify(caseId, options = {}) {
@@ -98,6 +104,11 @@ function createHandlers(activityService, serviceClient) {
           await sendNotification(caseId, pending.options);
           pending.waiters.forEach((waiter) => waiter.resolve());
         } catch (error) {
+          logger.warn(
+            `Web PubSub notification failed caseId=${caseId} `
+            + `notificationId=${pending.options.notificationId || '<none>'} pod=${podIdentity}`,
+            error
+          );
           pending.waiters.forEach((waiter) => waiter.reject(error));
         }
       }, NOTIFICATION_DEBOUNCE_MS);
@@ -170,23 +181,48 @@ function createHandlers(activityService, serviceClient) {
     return undefined;
   }
 
+  async function sendStopActivity(connection, change, caseIds) {
+    const affectedCaseIds = [...new Set([change?.caseId, ...caseIds].filter(Boolean))];
+    const correlation = `connectionId=${connection.id} caseIds=${affectedCaseIds.join(',')} `
+      + `notificationId=${change?.options?.notificationId || '<none>'} pod=${podIdentity}`;
+    try {
+      // A Redis claim only means another pod started a broadcast. It does not mean
+      // that broadcast has reached this connection. Send an independent snapshot
+      // and await Azure accepting it before removing any case subscriptions.
+      if (affectedCaseIds.length > 0) {
+        const activity = await activityService.getActivityForCases(affectedCaseIds);
+        await connection.emit('activity', activity);
+      }
+      logger.warn(`Web PubSub stop activity completed; proceeding to unsubscribe ${correlation}`);
+    } catch (error) {
+      logger.warn(`Web PubSub stop activity failed; retaining subscriptions ${correlation}`, error);
+      throw error;
+    }
+  }
+
   async function stop(connection, caseId) {
     logger.warn(`Stop watching case ${caseId} for Web PubSub connection ${connection.id}`);
-    const change = await activityService.removeConnectionActivity(connection.id, true);
+    // Publish the source exclusion in Redis, before any pod can claim the broadcast.
+    // This connection receives its final snapshot through sendStopActivity instead.
+    const change = await activityService.removeConnectionActivity(connection.id);
     stopRefreshing(connection.id);
-    // Broadcast while the source connection is still in the case group. The client that
-    // stopped viewing/editing must receive the refreshed list as well as the other clients.
-    await notifyPublishedChanges(change, true);
+    await notifyPublishedChanges(change);
+    await sendStopActivity(connection, change, [caseId]);
     if (caseId) {
       await connection.leave(keys.case.base(caseId));
     }
   }
 
   async function stopAll(connection, caseIds) {
-    const change = await activityService.removeUserActivity(connection.id, true);
+    const change = await activityService.removeUserActivity(connection.id);
     stopRefreshing(connection.id);
-    // Keep the connection subscribed until the removal snapshot has been delivered to it.
-    await notifyPublishedChanges(change, true);
+    await notifyPublishedChanges(change);
+    const stoppedCaseIds = Array.isArray(caseIds) && caseIds.length > 0
+      ? caseIds
+      : [...connection.rooms]
+        .filter((room) => room.startsWith(`${keys.prefixes.case}:`))
+        .map((room) => room.slice(keys.prefixes.case.length + 1));
+    await sendStopActivity(connection, change, stoppedCaseIds);
     if (Array.isArray(caseIds) && caseIds.length > 0) {
       await Promise.all(
         caseIds.filter(Boolean).map((caseId) => connection.leave(keys.case.base(caseId)))

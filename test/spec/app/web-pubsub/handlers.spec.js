@@ -2,6 +2,7 @@ const { expect } = require('chai');
 const createConnection = require('../../../../app/web-pubsub/connection');
 const keys = require('../../../../app/web-pubsub/redis/keys');
 const createHandlers = require('../../../../app/web-pubsub/service/handlers');
+const createRouter = require('../../../../app/web-pubsub/router');
 
 describe('web-pubsub.service.handlers', () => {
   const calls = [];
@@ -340,14 +341,17 @@ describe('web-pubsub.service.handlers', () => {
 
     expect([...connection.rooms]).to.deep.equal([keys.case.base('case-2')]);
     expect(connectionCalls).to.deep.equal([
+      ['sendToConnection', 'connection-1', {
+        event: 'activity', data: [{ caseId: 'case-1', viewers: [], editors: [] }]
+      }],
       ['removeConnection', keys.case.base('case-1'), 'connection-1']
     ]);
     expect(calls).to.deep.equal([
-      ['removeConnectionActivity', 'connection-1', true]
+      ['removeConnectionActivity', 'connection-1']
     ]);
   });
 
-  it('broadcasts the removal snapshot to the connection that stopped watching', async () => {
+  it('sends the stopping connection one direct snapshot and excludes it from the group broadcast', async () => {
     const { connection, connectionCalls } = trackedConnection([
       keys.case.base('case-1')
     ]);
@@ -367,9 +371,12 @@ describe('web-pubsub.service.handlers', () => {
       expect(calls.at(-1)).to.deep.equal([
         'sendToAll',
         { event: 'activity', data: [{ caseId: 'case-1', viewers: [], editors: [] }] },
-        {}
+        { excludedConnections: ['connection-1'] }
       ]);
       expect(connectionCalls).to.deep.equal([
+        ['sendToConnection', 'connection-1', {
+          event: 'activity', data: [{ caseId: 'case-1', viewers: [], editors: [] }]
+        }],
         ['removeConnection', keys.case.base('case-1'), 'connection-1']
       ]);
     } finally {
@@ -389,11 +396,14 @@ describe('web-pubsub.service.handlers', () => {
 
     expect([...connection.rooms]).to.deep.equal([keys.case.base('case-3')]);
     expect(connectionCalls).to.deep.equal([
+      ['sendToConnection', 'connection-1', {
+        event: 'activity', data: [{ caseId: 'case-1', viewers: [], editors: [] }]
+      }],
       ['removeConnection', keys.case.base('case-1'), 'connection-1'],
       ['removeConnection', keys.case.base('case-2'), 'connection-1']
     ]);
     expect(calls).to.deep.equal([
-      ['removeUserActivity', 'connection-1', true]
+      ['removeUserActivity', 'connection-1']
     ]);
   });
 
@@ -408,11 +418,163 @@ describe('web-pubsub.service.handlers', () => {
 
     expect([...connection.rooms]).to.deep.equal([]);
     expect(connectionCalls).to.deep.equal([
+      ['sendToConnection', 'connection-1', {
+        event: 'activity', data: [{ caseId: 'case-1', viewers: [], editors: [] }]
+      }],
       ['removeConnection', keys.case.base('case-1'), 'connection-1'],
       ['removeConnection', keys.case.base('case-2'), 'connection-1']
     ]);
     expect(calls).to.deep.equal([
-      ['removeUserActivity', 'connection-1', true]
+      ['removeUserActivity', 'connection-1']
+    ]);
+  });
+
+  [
+    ['stop', 'case-1'],
+    ['stopAll', ['case-1']],
+    ['stopAll', []]
+  ].forEach(([method, caseIds]) => {
+    it(`${method} sends a direct snapshot before leaving and acknowledging while another pod broadcasts (${JSON.stringify(caseIds)})`, async () => {
+      const activity = [{ caseId: 'case-1', viewers: [], editors: [] }];
+      const change = {
+        caseId: 'case-1',
+        options: { notificationId: 'shared-notification', excludedConnectionId: 'connection-1' }
+      };
+      const events = [];
+      const received = { 'connection-1': [], 'connection-2': [] };
+      let claimed = false;
+      let finishBroadcast;
+      let broadcastStarted;
+      const started = new Promise((resolve) => { broadcastStarted = resolve; });
+      const broadcast = new Promise((resolve) => { finishBroadcast = resolve; });
+      let finishDirectSend;
+      let directStarted;
+      const sending = new Promise((resolve) => { directStarted = resolve; });
+      const direct = new Promise((resolve) => { finishDirectSend = resolve; });
+      const sharedService = {
+        ...activityService,
+        redis: {
+          set: async () => {
+            if (claimed) { return null; }
+            claimed = true;
+            return 'OK';
+          }
+        },
+        getActivityForCases: async () => activity,
+        removeConnectionActivity: async (...args) => {
+          expect(args).to.deep.equal(['connection-1']);
+          return change;
+        },
+        removeUserActivity: async (...args) => {
+          expect(args).to.deep.equal(['connection-1']);
+          return change;
+        }
+      };
+      const client = {
+        group: () => ({
+          sendToAll: async (message, options) => {
+            expect(options).to.deep.equal({ excludedConnections: ['connection-1'] });
+            broadcastStarted();
+            await broadcast;
+            Object.keys(received).filter((id) => !options.excludedConnections.includes(id))
+              .forEach((id) => received[id].push(message));
+            events.push('broadcast-complete');
+          }
+        })
+      };
+      const otherPod = createHandlers(sharedService, client);
+      const stoppingPod = createHandlers(sharedService, client);
+      const stoppingClient = {
+        ...client,
+        group: () => ({ removeConnection: async () => events.push('leave') }),
+        sendToConnection: async (connectionId, message) => {
+          expect(connectionId).to.equal('connection-1');
+          expect(message).to.deep.equal({ event: 'activity', data: activity });
+          directStarted();
+          await direct;
+          received[connectionId].push(message);
+          events.push('direct-complete');
+        }
+      };
+      const router = createRouter(stoppingClient, stoppingPod);
+
+      const notification = otherPod.notify('case-1', change.options);
+      await started;
+      const stop = router.handleUserEvent({
+        context: {
+          connectionId: 'connection-1',
+          eventName: method,
+          states: { user: { uid: 'user-1' }, rooms: ['c:case-1'] }
+        },
+        data: method === 'stop' ? { caseId: caseIds } : { caseIds }
+      }, {
+        setState: () => {},
+        success: () => events.push('ack'),
+        fail: () => events.push('failed-ack')
+      });
+      try {
+        await sending;
+        expect(events).to.deep.equal([]);
+        finishDirectSend();
+        await stop;
+        expect(events).to.deep.equal(['direct-complete', 'leave', 'ack']);
+      } finally {
+        finishDirectSend();
+        finishBroadcast();
+        await Promise.all([notification, stop]);
+      }
+      expect(received['connection-1']).to.deep.equal([{ event: 'activity', data: activity }]);
+      expect(received['connection-2']).to.deep.equal([{ event: 'activity', data: activity }]);
+    });
+  });
+
+  it('retains the subscription if the direct stop snapshot fails and sends it on retry', async () => {
+    const events = [];
+    let failSend = true;
+    let removed = false;
+    const connection = {
+      id: 'connection-1',
+      emit: async () => {
+        if (failSend) { throw new Error('Direct send failed'); }
+        events.push('activity');
+      },
+      leave: async () => events.push('leave')
+    };
+    const handlers = createHandlers({
+      ...activityService,
+      // A retry may have no removal change because the first request removed it.
+      removeConnectionActivity: async () => {
+        if (removed) { return null; }
+        removed = true;
+        return { caseId: 'case-1', options: { notificationId: 'retry-stop' } };
+      }
+    }, serviceClient);
+    let failure;
+    try {
+      await handlers.stop(connection, 'case-1');
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure.message).to.equal('Direct send failed');
+    expect(events).to.deep.equal([]);
+    failSend = false;
+    await handlers.stop(connection, 'case-1');
+    expect(events).to.deep.equal(['activity', 'leave']);
+  });
+
+  it('delivers the direct stop snapshot even when the group broadcast fails', async () => {
+    const { connection, connectionCalls } = trackedConnection(['c:case-1']);
+    const handlers = createHandlers({
+      ...activityService,
+      removeConnectionActivity: async () => ({
+        caseId: 'case-1', options: { notificationId: 'failed-stop-broadcast' }
+      })
+    }, {
+      group: () => ({ sendToAll: async () => { throw new Error('Broadcast failed'); } })
+    });
+    await handlers.stop(connection, 'case-1');
+    expect(connectionCalls.map(([operation]) => operation)).to.deep.equal([
+      'sendToConnection', 'removeConnection'
     ]);
   });
 });

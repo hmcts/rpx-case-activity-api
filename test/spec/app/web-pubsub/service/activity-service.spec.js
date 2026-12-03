@@ -288,6 +288,15 @@ describe('web-pubsub.service.activity-service', () => {
     });
   });
 
+  it('publishes stopAll removal with the source exclusion for every subscribing pod', async () => {
+    MOCK_REDIS.pipelineMode = 'connection';
+    const change = await activityService.removeUserActivity('connection-1');
+
+    expect(MOCK_REDIS.messages).to.have.lengthOf(1);
+    expectNotificationExcludesConnection(CASE_ID, 'connection-1');
+    expect(change.options).to.deep.equal(JSON.parse(MOCK_REDIS.messages[0].message));
+  });
+
   describe('refreshConnectionActivity', () => {
     const DATE_NOW = 55;
 
