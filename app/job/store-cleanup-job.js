@@ -18,9 +18,9 @@ const scanExistingCasesKeys = (f) => {
   const keys = [];
   stream.on('data', (resultKeys) => {
     // `resultKeys` is an array of strings representing key names
-    for (let i = 0; i < resultKeys.length; i += 1) {
-      keys.push(resultKeys[i]);
-    }
+    resultKeys.forEach((resultKey) => {
+      keys.push(resultKey);
+    });
   });
   stream.on('end', () => {
     debug(`scan completed keys: ${keys}`);
