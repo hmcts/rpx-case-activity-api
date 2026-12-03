@@ -1,7 +1,7 @@
 const debug = require('debug')('rpx-case-activity-api:add-activity');
 const utils = require('../util/utils');
 
-const Activity = ['view', 'edit'];
+const Activity = new Set(['view', 'edit']);
 const BAD_REQUEST = 400;
 const { ifNotTimedOut } = utils;
 
@@ -12,7 +12,7 @@ const addActivity = (activityService) => (req, res, next) => {
 
   debug(`ADD_ACTIVITY request - caseId: ${caseId}, userId:${user.uid}, activity:${activity}`);
 
-  if (!Activity.includes(activity)) {
+  if (!Activity.has(activity)) {
     const err = new Error(`unknown activity: ${activity}`);
     err.status = BAD_REQUEST;
     res.status(BAD_REQUEST).json({ message: `unknown activity: ${activity}` });
