@@ -58,13 +58,25 @@ describe('UserRequestAuthorizer', () => {
       requireUserRequestAuthorizer();
     });
 
+    it('should expose unauthorised user ID as an Error with the expected response details', () => {
+      expect(userRequestAuthorizer.ERROR_UNAUTHORISED_USER_ID).to.be.instanceOf(Error);
+      expect(userRequestAuthorizer.ERROR_UNAUTHORISED_USER_ID.error).to.equal('Unauthorised user');
+      expect(userRequestAuthorizer.ERROR_UNAUTHORISED_USER_ID.status).to.equal(403);
+      expect(userRequestAuthorizer.ERROR_UNAUTHORISED_USER_ID.message)
+        .to.equal('You are not authorized to access this resource');
+    });
+
     it('should reject missing Authorization header', done => {
       request.get.returns(null);
 
       userRequestAuthorizer.authorise(request)
         .then(() => done(new Error('Promise should have been rejected')))
         .catch((error) => {
+          expect(error).to.be.instanceOf(Error);
           expect(error).to.equal(userRequestAuthorizer.ERROR_TOKEN_MISSING);
+          expect(error.error).to.equal('Bearer token missing');
+          expect(error.status).to.equal(401);
+          expect(error.message).to.equal('You are not authorized to access this resource');
           done();
         });
     });
@@ -144,7 +156,11 @@ describe('UserRequestAuthorizer', () => {
       userRequestAuthorizer.authorise(request)
         .then(() => done(new Error('Promise should have been rejected')))
         .catch((error) => {
+          expect(error).to.be.instanceOf(Error);
           expect(error).to.equal(userRequestAuthorizer.ERROR_UNAUTHORISED_ROLE);
+          expect(error.error).to.equal('Unauthorised role');
+          expect(error.status).to.equal(403);
+          expect(error.message).to.equal('You are not authorized to access this resource');
           done();
         });
     });
