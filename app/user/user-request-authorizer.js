@@ -3,18 +3,7 @@ const rolesBasedAuthorizer = require('./roles-based-authorizer');
 const userResolver = config.get('cache.user_info_enabled') ? require('./cached-user-resolver') : require('./user-resolver');
 
 const AUTHORIZATION = 'Authorization';
-/*
-const ERROR_TOKEN_MISSING = {
-  error: 'Bearer token missing',
-  status: 401,
-  message: 'You are not authorized to access this resource',
-};
-const ERROR_UNAUTHORISED_ROLE = {
-  error: 'Unauthorised role',
-  status: 403,
-  message: 'You are not authorized to access this resource',
-};
-*/
+
 const ERROR_TOKEN_MISSING = new Error('You are not authorized to access this resource');
 ERROR_TOKEN_MISSING.error = 'Bearer token missing';
 ERROR_TOKEN_MISSING.status = 401;
@@ -22,13 +11,7 @@ ERROR_TOKEN_MISSING.status = 401;
 const ERROR_UNAUTHORISED_ROLE = new Error('You are not authorized to access this resource');
 ERROR_UNAUTHORISED_ROLE.error = 'Unauthorised role';
 ERROR_UNAUTHORISED_ROLE.status = 403;
-/*
-const ERROR_UNAUTHORISED_USER_ID = {
-  error: 'Unauthorised user',
-  status: 403,
-  message: 'You are not authorized to access this resource',
-};
-*/
+
 const ERROR_UNAUTHORISED_USER_ID = new Error('You are not authorized to access this resource');
 ERROR_UNAUTHORISED_USER_ID.error = 'Unauthorised user';
 ERROR_UNAUTHORISED_USER_ID.status = 403;
