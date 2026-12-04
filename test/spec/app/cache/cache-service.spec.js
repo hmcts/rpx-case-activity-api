@@ -181,16 +181,16 @@ describe('CacheService', () => {
             assert.calledOnce(delSpy);
         });
 
-        it('should not cache any value when store function errors', async (done) => {
-            let result;
-            try {
-                result = await cache.getOrElseUpdate(KEY, () => new Error());
-            } catch(error) {
-                expect(result).to.equal(undefined);
-                assert.calledOnce(getSpy);
-                assert.notCalled(setSpy);
-                done();
-            }
+        it('should not cache any value when store function errors', (done) => {
+            const error = new Error('store function failed');
+            cache.getOrElseUpdate(KEY, () => Promise.reject(error))
+                .then(() => done(new Error('Expected store function to reject')))
+                .catch((actualError) => {
+                    expect(actualError).to.equal(error);
+                    assert.calledOnce(getSpy);
+                    assert.notCalled(setSpy);
+                    done();
+                });
         });
     });  
 });

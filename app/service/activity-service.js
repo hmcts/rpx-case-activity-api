@@ -1,7 +1,7 @@
 const moment = require('moment');
 const debug = require('debug')('rpx-case-activity-api:activity-service');
 
-module.exports = (config, redis, ttlScoreGenerator) => {
+const createActivityService = (config, redis, ttlScoreGenerator) => {
   const redisActivityKeys = {
     view: (caseId) => `case:${caseId}:viewers`,
     edit: (caseId) => `case:${caseId}:editors`,
@@ -67,7 +67,7 @@ module.exports = (config, redis, ttlScoreGenerator) => {
         caseStatus.viewers = caseViewers[index][1] ? caseViewers[index][1]
           .filter((element) => element !== user.uid.toString())
           .map((item) => JSON.parse(userDetails[uniqueUserIds.indexOf(item)][1]))
-          .filter((item) => item) : [];
+          .filter(Boolean) : [];
         caseStatus.unknownViewers = caseViewers[index][1] ? caseViewers[index][1]
           .filter((element) => element !== user.uid.toString())
           .map((item) => JSON.parse(userDetails[uniqueUserIds.indexOf(item)][1]))
@@ -75,7 +75,7 @@ module.exports = (config, redis, ttlScoreGenerator) => {
         caseStatus.editors = caseEditors[index][1] ? caseEditors[index][1]
           .filter((element) => element !== user.uid.toString())
           .map((item) => JSON.parse(userDetails[uniqueUserIds.indexOf(item)][1]))
-          .filter((item) => item) : [];
+          .filter(Boolean) : [];
         caseStatus.unknownEditors = caseEditors[index][1] ? caseEditors[index][1]
           .filter((element) => element !== user.uid.toString())
           .map((item) => JSON.parse(userDetails[uniqueUserIds.indexOf(item)][1]))
@@ -85,3 +85,5 @@ module.exports = (config, redis, ttlScoreGenerator) => {
   };
   return { addActivity, getActivities };
 };
+
+module.exports = createActivityService;

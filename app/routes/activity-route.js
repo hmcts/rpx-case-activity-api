@@ -5,7 +5,7 @@ const validateRequest = require('./validate-request');
 
 const router = express.Router();
 
-module.exports = (activityService, config) => {
+const createActivityRouter = (activityService, config) => {
   const addActivity = require('./add-activity')(activityService); // eslint-disable-line global-require
   const getActivities = require('./get-activities')(activityService); // eslint-disable-line global-require
 
@@ -27,3 +27,5 @@ module.exports = (activityService, config) => {
 
   return router;
 };
+
+module.exports = createActivityRouter;

@@ -3,12 +3,7 @@ const sanitize = require('../util/sanitize');
 
 const createWhitelistValidator = (val) => {
   const whitelist = config.get('security.cors_origin_whitelist').split(',');
-  for (let i = 0; i < whitelist.length; i += 1) {
-    if (val === whitelist[i]) {
-      return true;
-    }
-  }
-  return false;
+  return whitelist.includes(val);
 };
 
 const corsOptions = {

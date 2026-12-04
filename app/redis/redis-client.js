@@ -1,7 +1,7 @@
 const config = require('config');
 const debug = require('debug')('rpx-case-activity-api:redis-client');
 const Redis = require('ioredis');
-const { URL } = require('url');
+const { URL } = require('node:url');
 
 const ERROR = 0;
 const RESULT = 1;
